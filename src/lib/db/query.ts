@@ -47,9 +47,7 @@ export function pgQuery(connectionString: string): QueryFn {
         connectionString,
         // A local server has no TLS; anything else must present a valid
         // certificate. An `sslmode` in the URL overrides this.
-        ssl: /localhost|127\.0\.0\.1/.test(connectionString)
-          ? undefined
-          : true,
+        ssl: /localhost|127\.0\.0\.1/.test(connectionString) ? undefined : true,
         max: 4,
       });
       pools.set(connectionString, pool);
