@@ -1,10 +1,7 @@
 -- Boek de Bus — Postgres schema.
 --
--- This is the real DDL. The running app currently talks to the in-memory stub in
--- `stub.ts` (see `index.ts` for how the implementation is chosen), so nothing
--- here has been executed yet. It is written to be applied as-is against a
--- Postgres 14+ database, and the stub is deliberately built to satisfy the same
--- invariants this file enforces.
+-- Apply with `bun run db:migrate`. Needs Postgres 14+. The in-memory stub in
+-- `stub.ts` is built to satisfy the same invariants this file enforces.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";   -- gen_random_uuid()
 CREATE EXTENSION IF NOT EXISTS "btree_gist"; -- daterange exclusion below

@@ -29,14 +29,15 @@ addresses on `/login`, then copy the `/auth/verify?token=…` URL out of the log
 
 ```bash
 bun run verify      # biome + tsc + tests
-bun test            # 120 unit tests
+bun test            # unit tests (Postgres suite skips unless db:test)
+bun run db:test     # integration tests against a throwaway Postgres
 bun run typecheck
 bun run lint
 bun run build
 ```
 
 > **A green build does not mean the pages render.** Every route here is dynamic
-> (`ƒ` in the build output), so its module is never evaluated during a build —
+> (`ƒ` in the build output), so none of them is rendered during a build —
 > a broken import or an illegal export surfaces only on the first request. After
 > changing anything under `lib/actions/` or `lib/db/`, load the app, not just the
 > build.
@@ -96,45 +97,64 @@ Sessions are HMAC-SHA256-signed cookies (`httpOnly`, `sameSite=lax`, 30 days).
 Sign-in links are single-use, expire in 15 minutes, and only their SHA-256 is
 stored, so a database dump cannot be turned back into working links.
 
-## What is stubbed
+## Storage and email
 
-Everything is real except two layers, both behind interfaces:
+Both have a real implementation and a development fallback, chosen by whether the
+corresponding environment variable is set:
 
-| Layer    | Real                                                                     | Stub                                                                    |
-| -------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| Database | [`schema.sql`](src/lib/db/schema.sql), row types, `Repository` interface | In-memory store ([`stub.ts`](src/lib/db/stub.ts))                       |
-| Email    | Subjects, Dutch copy, text + HTML parts                                  | Writes to the server log ([`transport.ts`](src/lib/email/transport.ts)) |
+|          | Real                                                                          | Fallback (no env var)                       |
+| -------- | ----------------------------------------------------------------------------- | ------------------------------------------- |
+| Database | Postgres ([`postgres.ts`](src/lib/db/postgres.ts)) when `DATABASE_URL` is set | In-memory ([`stub.ts`](src/lib/db/stub.ts)) |
+| Email    | Resend ([`resend.ts`](src/lib/email/resend.ts)) when `RESEND_API_KEY` is set  | Written to the server log                   |
 
-The stub repository enforces the same invariants the schema does — no
-overlapping approved trips, single-use expiring tokens, case-insensitive email —
-so the code above it runs against the rules Postgres will apply. What it does not
-do is survive a restart or coordinate between instances.
+**Production refuses to run on either fallback.** The in-memory store loses
+every booking on a cold start and disagrees with itself across instances; the log
+transport means nobody can sign in without shell access. Both fail quietly, so
+they are turned into loud errors on first use. `ALLOW_LOG_EMAIL=1` accepts the
+email one deliberately. The check is deferred to first use rather than import
+because `next build` evaluates route modules while collecting page data, and the
+build should not need production secrets.
 
-### Going to real Postgres
+Both implementations run the _same_ test suite
+([`repository-contract.ts`](src/lib/db/repository-contract.ts)). CI runs it
+against the stub only; run `bun run db:test` to check Postgres agrees.
 
-1. Provision it (Neon via the Vercel Marketplace) and apply
-   [`src/lib/db/schema.sql`](src/lib/db/schema.sql).
-2. Add `src/lib/db/postgres.ts` exporting a `Repository`, mapping the
-   `trips_no_overlap` violation onto `approveTrip`'s `conflict` result.
-3. Change one line in [`src/lib/db/index.ts`](src/lib/db/index.ts).
+### Setting it up on Vercel
 
-No screen, action, or test changes. The schema's exclusion constraint is what
-makes double-booking impossible under concurrency — application checks alone
-cannot, which is why `approveTrip` reports a conflict rather than returning a
-trip.
+```bash
+vercel link
+vercel install neon                  # Postgres
+vercel install resend/resend-email   # email
+vercel env pull .env.local           # DATABASE_URL, RESEND_API_KEY land here
 
-### Going to real email
+bun run db:migrate                   # apply src/lib/db/schema.sql
+bun run db:seed                      # create the household from OWNER_EMAILS/GUEST_EMAILS
+```
 
-1. Add `src/lib/email/resend.ts` exporting a `Transport`.
-2. Bind it in `transport()` in [`src/lib/email/index.ts`](src/lib/email/index.ts).
+Then set `SESSION_SECRET` (`openssl rand -base64 32`), `APP_URL`, and
+`EMAIL_FROM` on an address whose domain is verified in Resend.
 
-Production already refuses to boot on the log transport unless `ALLOW_LOG_EMAIL`
-is set, so this cannot be forgotten silently.
+`db:seed` is additive and idempotent: re-running corrects roles but never deletes
+anyone, because deleting a user cascades to their trips. Revoking access is a
+deliberate `DELETE`.
+
+### Portability
+
+Queries go through a one-function [`QueryFn`](src/lib/db/query.ts) rather than a
+driver. Neon hosts use Neon's HTTP endpoint (stateless, nothing to pool on a
+serverless instance); anything else uses an ordinary Postgres connection. That is
+what lets the integration tests run against a local Postgres instead of only
+against the live database — and it means any Postgres 14+ works, not just Neon.
+
+Every mutation is a single statement, so no interactive transaction is needed:
+the schema's constraints do that work. `trips_no_overlap` is what makes
+double-booking impossible under concurrency, which application-level checks
+cannot achieve — hence `approveTrip` reporting a `conflict` rather than returning
+a trip.
 
 ## Known limits
 
-- **The stub loses data on restart** and disagrees with itself across instances.
-  Real persistence is the first thing to add.
 - **Sign-in throttling is per-process** (`lib/actions/auth.ts`), so it softens
-  rather than enforces on more than one instance. Wants shared storage.
+  rather than enforces across more than one instance. Wants shared storage
+  (Upstash Redis, or the Vercel runtime cache).
 - The bookable window is a rolling 12 months (`BOOKABLE_MONTHS`).
