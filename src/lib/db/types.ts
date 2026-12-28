@@ -62,6 +62,19 @@ export function initialOf(name: string): string {
   return (name.trim().at(0) ?? "?").toUpperCase();
 }
 
+/**
+ * A display name guessed from an address: `jan.de.vries@…` becomes "Jan".
+ *
+ * Used when seeding a household from a list of emails, by both the stub and the
+ * real seeder, so the two produce the same people. Once someone is in the
+ * database their `name` is authoritative and this is not consulted again.
+ */
+export function nameFromEmail(email: string): string {
+  const local = email.split("@")[0] ?? email;
+  const word = local.split(/[._-]/)[0] ?? local;
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
 /** `Day` → the `YYYY-MM-DD` a Postgres `date` column expects. */
 export function toDateString(d: Day): string {
   return new Date(d).toISOString().slice(0, 10);

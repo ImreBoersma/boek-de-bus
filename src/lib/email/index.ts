@@ -1,11 +1,10 @@
 /**
  * The messages Boek de Bus sends, and the transport binding.
  *
- * The copy, subjects, and both MIME parts are real. Only delivery is stubbed —
- * `logTransport` prints to the server log. To send for actual:
- *
- *   1. Add `resend.ts` exporting a `Transport` that posts to the provider.
- *   2. Bind it in `transport()` below for production.
+ * `RESEND_API_KEY` set means real delivery; unset means the log transport,
+ * which prints the message — sign-in link and all — to the server log. That is
+ * a working development flow and an unusable production one, so production
+ * without a key is an error on first send unless it is explicitly accepted.
  *
  * Every value interpolated into the HTML part goes through `escapeHtml`. A
  * destination and a note are free text typed by a person, and they end up in
@@ -17,6 +16,7 @@ import "server-only";
 
 import type { Day } from "@/lib/boek-de-bus/schedule";
 import { dayCountWords, rangeWords } from "@/lib/boek-de-bus/schedule";
+import { createResendTransport } from "./resend";
 import type { Email, Transport } from "./transport";
 import { logTransport } from "./transport";
 
@@ -25,17 +25,43 @@ export function appUrl(): string {
   return (process.env.APP_URL ?? "http://localhost:3000").replace(/\/+$/, "");
 }
 
-function transport(): Transport {
-  // Guard rather than silently shipping an app whose sign-in links only ever
-  // appear in a log nobody reads.
+/** Whether mail is actually being delivered. For diagnostics only. */
+export const usingRealEmail = Boolean(process.env.RESEND_API_KEY?.trim());
+
+/**
+ * Resolved on first send, not at import: `next build` evaluates route modules
+ * while collecting page data, and a build has no business needing secrets.
+ */
+function selectTransport(): Transport {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+
+  if (apiKey) {
+    const from = process.env.EMAIL_FROM?.trim();
+    if (!from) {
+      throw new Error(
+        "RESEND_API_KEY is set but EMAIL_FROM is not. Set it to an address on " +
+          'a domain verified in Resend, e.g. "Boek de Bus <bus@example.com>".',
+      );
+    }
+    return createResendTransport(apiKey, from);
+  }
+
   if (process.env.NODE_ENV === "production" && !process.env.ALLOW_LOG_EMAIL) {
     throw new Error(
-      "No email transport is configured. Bind a real Transport in " +
-        "src/lib/email/index.ts, or set ALLOW_LOG_EMAIL=1 to accept that mail " +
-        "is only written to the server log.",
+      "RESEND_API_KEY is not set, so mail would only be written to the server " +
+        "log — which means nobody can sign in without reading those logs. " +
+        "Provision Resend (`vercel install resend/resend-email`) and set " +
+        "EMAIL_FROM, or set ALLOW_LOG_EMAIL=1 to accept that deliberately.",
     );
   }
   return logTransport;
+}
+
+let bound: Transport | undefined;
+
+function transport(): Transport {
+  bound ??= selectTransport();
+  return bound;
 }
 
 function escapeHtml(value: string): string {
@@ -72,7 +98,10 @@ function button(href: string, label: string): string {
 }
 
 async function send(email: Email) {
-  return transport().send(email);
+  const result = await transport().send(email);
+  // Booking notifications ignore the result, so this is the only trace.
+  if (!result.ok) console.error(`[email] send failed: ${result.error}`);
+  return result;
 }
 
 /** The sign-in link. The only way into the app. */

@@ -32,6 +32,7 @@ import type {
   TripWithUser,
   User,
 } from "./types";
+import { nameFromEmail } from "./types";
 
 type Store = {
   users: User[];
@@ -45,12 +46,6 @@ type Store = {
  * not. A restart still clears it.
  */
 const GLOBAL_KEY = "__boekDeBusStubStore__";
-
-function nameFromEmail(email: string): string {
-  const local = email.split("@")[0] ?? email;
-  const word = local.split(/[._-]/)[0] ?? local;
-  return word.charAt(0).toUpperCase() + word.slice(1);
-}
 
 /**
  * The seed is the invitation list: there is no self-signup, so a person can
