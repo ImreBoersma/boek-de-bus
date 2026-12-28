@@ -62,8 +62,7 @@ export type SubmitInput = {
 };
 
 export type SubmitResult =
-  | { ok: true; words: string; approved: boolean }
-  | { ok: false; error: string };
+  { ok: true; words: string; approved: boolean } | { ok: false; error: string };
 
 export type DecisionResult = { ok: true } | { ok: false; error: string };
 
